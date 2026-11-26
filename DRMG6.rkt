@@ -109,7 +109,7 @@
      (vector-set! sto location (InitialBinding-val current))
      (populate-store sto (rest bindings))]))
 
-; probably for making arrays
+; takes in a store and a size and allocates memory and returns the location of the allocated memory
 (define (allocate [sto : Store] [size : Natural]) : Location
   (define start (assert (vector-ref sto 0) exact-nonnegative-integer?))
   (define next (+ start size))
@@ -129,7 +129,6 @@
     [(PrimV _ ) "#<primop>"]
     [(NullV) "null"]
     [(ArrV _ _) "#<array>"]))
-
 
 
 ; ---------------------------------Look Up for Variable in Environment-------------------------------
@@ -204,7 +203,7 @@
     [(list (? symbol? var) ':= val)
      (define valid (valid-id? var))
      (define val-valid (valid-id? val))
-     (if  (not valid) 
+     (if (not valid) 
          (error 'parse "DRMG: Reserved word used as variable")
          (MutC (IdC var) (parse val)))]
     [(list 'rocal (list (? symbol? name) '= expr) 'in body)
@@ -245,7 +244,7 @@
      (vector-set! sto start val)
      (fill-store! rest-vals (+ start 1) sto)]))
 
-;Make Array function
+;takes in a list of values and a store and creates a new array and adds it to the store
 (define (new-array [vals : (Listof Value)] [sto : Store])
   (define len (length vals))
   (cond
@@ -422,6 +421,8 @@
   (serialize (interp (parse s) top-env (make-initial-store memsize))))
 
 
+;---------------------------------------- Tests -------------------------------------
+
 
 (check-equal? (top-interp `{local [x = 0]
                in {begin {while {% -> {<= x 4}} {% -> {x := {+ x 1}}}}
@@ -437,8 +438,6 @@
                              {in-order arr 3}} 50) "false")
 
 
-
-;---------------------------------------- Tests -------------------------------------
 (check-exn (regexp "DRMG:") (lambda () (make-initial-store 0)))
 (check-equal?(serialize (NullV)) "null")
  
@@ -512,7 +511,6 @@
            (lambda () (lookup 'x '())))
 
 ; Top-interp tests
-;(define store1 (make-initial-store 100))
 (check-equal? (top-interp "hi" 50) "\"hi\"")
 (check-equal? (top-interp 'true 50) "true")
 (check-equal? (top-interp 'false 50) "false")
@@ -719,6 +717,7 @@
 
 ;; division by zero
 (check-exn #rx"DRMG: Division by zero" (lambda () (prim '/ (list (NumV 5) (NumV 0)))))
+;(check-exn "rx"DRMG: Divi
 
 ;; unknown primitives
 (check-exn #rx"DRMG: Unknown primitive operator" (lambda () (prim '? (list (NumV 2) (NumV 10)))))
@@ -754,4 +753,35 @@
 (check-exn #rx"DRMG" (lambda () (top-interp '{make-array 1000 0} 100)))
 
 
+(check-exn (regexp "DRMG: aset! expects an array, an index and a value")
+           (lambda () (interp-prim 'aset! (list (NumV 5)) (make-initial-store 50))))
+(check-exn (regexp "DRMG: arr-len expects an array")
+           (lambda () (interp-prim 'arr-len (list (NumV 4)) (make-initial-store 40))))
+(check-equal? (interp-prim 'arr-len (list (ArrV 20 5))
+                           (make-initial-store 50)) (NumV 5))
+(check-exn  #rx"DRMG: Invalid substring arguments"
+            (lambda () (interp-prim 'substring (list (NumV 3)) (make-initial-store 50))))
+(check-exn (regexp "DRMG: Expected two numbers")
+           (lambda () (interp-prim '/ (list (StrV "d") (NumV 3)) (make-initial-store 50))))
+(check-exn (regexp "DRMG: Expected two numbers")
+           (lambda () (interp-prim '<= (list (StrV "d") (NumV 3)) (make-initial-store 50))))
 
+;; := on a reserved word
+(check-exn #rx"DRMG: Reserved word used as variable"
+           (lambda () (parse '{in := 3})))
+
+;; rocal on a reserved word 
+(check-exn #rx"DRMG: reserved word used as rocal variable"
+           (lambda () (parse '{rocal [if = 1] in 2})))
+
+;; nothing matches (empty list reaches the final clause)
+(check-exn #rx"DRMG: Invalid syntax"
+           (lambda () (parse '())))
+
+;; extend-env binds each param to a fresh location holding its value
+(define sto-ext : Store (make-initial-store 100))
+(define env-ext (extend-env '(a b) (list (NumV 1) (StrV "two")) top-env sto-ext))
+(check-equal? (vector-ref sto-ext (lookup 'b env-ext)) (StrV "two"))
+
+(check-exn #rx"DRMG: parameter/argument count mismatch"
+           (lambda () (extend-env '(a b) (list (NumV 1)) top-env (make-initial-store 100))))
