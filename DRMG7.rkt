@@ -29,28 +29,33 @@
 
 ;new drmg7 stuff
 
-(define-type Ty (U NumT StrT BoolT ArrT FunT))
+(define-type Ty (U NumT StrT BoolT ArrT FunT NullT))
 (struct NumT () #:transparent)
 (struct StrT () #:transparent)
 (struct BoolT () #:transparent)
-(struct ArrT () #:transparent)
+(struct ArrT ([arrType : Ty]) #:transparent)
 (struct FunT ([args : (Listof Ty)] [rt : Ty]) #:transparent)
+(struct NullT () #:transparent)
 
 (define-type TEnv (Listof tBind))
 (struct tBind ([sym : Symbol] [type : Ty]) #:transparent)
 ;(define base-tenv (list (tBind 'Real (RealT)) (tBind 'String (StrT)) (tBind 'Bool (BoolT)) (tBind 'Arr (ArrT))))
 
-
+;dont know what to put in here, is it a regular binding or something new??
 (define base-tenv (list (tBind 'true (BoolT)) (tBind 'false (BoolT))))
 
+;takes in a s expression and returns a type
+
+;dont know how we are supposed to parse the types
 (define (parse-type [s : Sexp]) : Ty
   (match s
     ['Real (NumT)]
     ['String (StrT)]
+    ['Bool (BoolT)]
+    ['Null (NullT)]
     
     ))
 
-;(define lookup-type [e : ExprC] [env : TEnv] : Ty)
 
 (define (tc-args [args : (Listof ExprC)] [env : TEnv]) : (Listof Ty)
   (match args
@@ -60,9 +65,12 @@
 
 (define (type-check [e : ExprC] [env : TEnv]) : Ty
   ;do some type checking here
+  
+  ;same thing with parse types, im not fully sure if this is the way to type check
   (match e
-    [(NumC n) (RealT)]
+    [(NumC n) (NumT)]
     [(StrC s) (StrT)]
+
 
     ;copied straight from book
     [(AppC fun args) (define fun-type (type-check fun env))
@@ -72,7 +80,7 @@
                        [(not (equal? (FunT-args fun-type) args-type)) (error 'type-check "DRMG: args type mismatch")]
                        [else (FunT-rt fun-type)])]
 
-     ]
+     
   ))
 
 
@@ -466,13 +474,18 @@
 ;----------------------------- top interp -------------------------------
 
 ;takes in a sexp and a memory size and returns a serialized string containing a value
-#;(define (top-interp [s : Sexp] [memsize : Natural]) : String
+(define (top-interp [s : Sexp] [memsize : Natural]) : String
   (serialize (interp (parse s) top-env (make-initial-store memsize))))
 
 
-;drmg 7
-(define (top-interp [s : Sexp] [memsize : Natural]) : String
-  (serialize (interp (parse s) top-env (make-initial-store 2000))))
+;drmg 7, kinda guessed at some of it, removed memsize for testing, might have to readd when turning it in
+#;(define (top-interp [s : Sexp]) : String
+    (define parsed-expr (parse s))
+    (define type-checked (type-check (parse-type s) base-tenv))
+    (define interped-expr (interp parsed-expr top-env (make-initial-store 2000)))
+    (serialize interped-expr))
+  
+  ;(serialize (interp (parse s) top-env (make-initial-store 2000))))
 
 
 ;---------------------------------------- Tests -------------------------------------
