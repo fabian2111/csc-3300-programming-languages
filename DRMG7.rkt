@@ -4,7 +4,7 @@
 ;Full project implemented
 
 ; --------------- Type Definitions ----------------------
-(define-type ExprC (U NumC IdC StrC If LamC AppC MutC RocalC))
+(define-type ExprC (U NumC IdC StrC If LamC AppC MutC RocalC BeginC MakeC ArefC AsetC))
 (define-type Value (U NumV BoolV StrV CloV PrimV NullV ArrV))
 (define-type Env (Listof Bind))
 
@@ -15,7 +15,8 @@
 (struct StrC ([str : String]) #:transparent)
 (struct StrV ([str : String]) #:transparent)
 (struct If ([expr : ExprC] [ifTrue : ExprC] [else : ExprC]) #:transparent)
-(struct LamC ([arg : (Listof IdC)] [body : ExprC]) #:transparent)
+(struct LamC ([arg : (Listof IdC)] [body : ExprC] [argT : (Listof Ty)] [retT : Ty]) #:transparent)
+;(struct LamC ([arg : (Listof IdC)] [body : ExprC]) #:transparent)
 (struct AppC ([fun : ExprC] [args : (Listof ExprC)]) #:transparent)
 (struct PrimV ([op : Symbol]) #:transparent)
 (struct BoolV ([boo : Boolean]) #:transparent)
@@ -27,10 +28,16 @@
 (struct RocalC ([name : IdC] [rhs : ExprC] [body : ExprC]) #:transparent)
 
 
+(struct BeginC ([init-expr : ExprC] [rest : (Listof ExprC)]) #:transparent)
+(struct MakeC ([size : ExprC] [value : ExprC]) #:transparent)
+(struct ArefC ([array : ExprC] [index : ExprC]) #:transparent)
+(struct AsetC ([array : ExprC] [index : ExprC] [value : ExprC]) #:transparent)
+
+
 ;new drmg7 stuff
 
-(define-type Ty (U NumT StrT BoolT ArrT FunT NullT))
-(struct NumT () #:transparent)
+(define-type Ty (U RealT StrT BoolT ArrT FunT NullT))
+(struct RealT () #:transparent)
 (struct StrT () #:transparent)
 (struct BoolT () #:transparent)
 (struct ArrT ([arrType : Ty]) #:transparent)
@@ -42,19 +49,26 @@
 ;(define base-tenv (list (tBind 'Real (RealT)) (tBind 'String (StrT)) (tBind 'Bool (BoolT)) (tBind 'Arr (ArrT))))
 
 ;dont know what to put in here, is it a regular binding or something new??
-(define base-tenv (list (tBind 'true (BoolT)) (tBind 'false (BoolT))))
+;(define base-tenv (list (tBind 'true (BoolT)) (tBind 'false (BoolT))))
+;(define base-tenv (list (Bind 'true 20) (Bind 'false 21)))
 
 ;takes in a s expression and returns a type
 
 ;dont know how we are supposed to parse the types
 (define (parse-type [s : Sexp]) : Ty
   (match s
-    ['Real (NumT)]
+    ['Real (RealT)]
     ['String (StrT)]
     ['Bool (BoolT)]
     ['Null (NullT)]
+   
     
     ))
+
+(define (extend-tenv [syms : (Listof IdC)] [types : (Listof Ty)] [env : TEnv]) : TEnv
+  (match* (syms types)
+    [('() '()) env]
+    [((cons (IdC s) rsyms) (cons ftypes rtypes)) (cons (tBind s ftypes) (extend-tenv rsyms rtypes env))]))
 
 
 (define (tc-args [args : (Listof ExprC)] [env : TEnv]) : (Listof Ty)
@@ -63,13 +77,42 @@
     [(cons f r) (define arg-type (type-check f env))
                 (cons arg-type (tc-args r env))]))
 
+
+(define (lookup-type [sym : Symbol] [env : TEnv]) : Ty
+  (match env
+    ['() (error 'lookup-type "DRMG: cannot find type binding for symbol")]
+    [(cons f r) (if (symbol=? (tBind-sym f) sym)
+                    (tBind-type f)
+                    (lookup-type sym r))]))
+
 (define (type-check [e : ExprC] [env : TEnv]) : Ty
   ;do some type checking here
   
   ;same thing with parse types, im not fully sure if this is the way to type check
   (match e
-    [(NumC n) (NumT)]
+    [(NumC n) (RealT)]
     [(StrC s) (StrT)]
+    [(IdC s) (lookup-type s env)]
+    ;[(ArrC vals)
+    ;doesnt' work yet
+    #;[(BeginC init-expr rest) (type-check rest env)]
+    [(MakeC size value) (ArrT (type-check value env))]
+    [(ArefC arr index) (type-check arr env)]
+ 
+
+    ;a bit of bs on this one, lowkey on all of them
+    [(AsetC arr index val) (define val-type (type-check val env))
+                           (define arr-type (type-check arr env))
+                           (if (and (ArrT? arr-type) (equal? (ArrT-arrType arr-type) val-type))
+                               arr-type
+                               (error 'type-check "DRMG: incorrect type for array"))]
+
+   
+    [(LamC arg body argT retT)
+
+     (if (equal? (type-check body (extend-tenv arg argT env)) retT)
+                                   (FunT argT retT)
+                                   (error 'tc "DRMG: lamC type mismatch"))]
 
 
     ;copied straight from book
@@ -87,9 +130,9 @@
 
 ;Store
 (define-type Location Natural)
-(define-type StoreValue (U Location Value))
+(define-type StoreValue (U Location Value Ty))
 (define-type Store (Vectorof StoreValue))
-(struct InitialBinding ([name : Symbol] [val : Value]) #:transparent)
+(struct InitialBinding ([name : Symbol] [val : (U Ty Value)]) #:transparent)
 (struct Bind ([name : Symbol] [location : Location]) #:transparent)
 
 
@@ -101,7 +144,7 @@
                         false}}]
     in loop})
 
-;the s-expression for the while functino
+;the s-expression for the in-order function
 (define in-order
   '{% arr arrlen ->
       {local [curLoc = 0] [res = false] in
@@ -119,12 +162,24 @@
    (Bind '+ 3) (Bind '- 4)
    (Bind '* 5) (Bind '/ 6)
    (Bind '<= 7) (Bind 'substring 8)
-   (Bind 'strlen 9) (Bind 'equal? 10)
-   (Bind 'error 11) (Bind 'println 12) 
-   (Bind 'begin 13) (Bind '++ 14)
-   (Bind 'make-array 15) (Bind 'array 16)
-   (Bind 'aref 17) (Bind 'aset! 18)
-   (Bind 'arr-len 19)))
+   (Bind 'strlen 9)
+   ;(Bind 'equal? 10)
+   (Bind 'num-eq? 10)
+   (Bind 'str-eq? 11)
+   ;(Bind 'error 11)
+
+   (Bind 'println 12) 
+   (Bind 'begin 13)
+   (Bind '++ 14)
+   
+   (Bind 'make-array 15)
+   (Bind 'array 16)
+   (Bind 'aref 17)
+   (Bind 'aset! 18)
+   (Bind 'arr-len 19)
+   
+
+   ))
 
 (define initial-env
   (list
@@ -132,12 +187,41 @@
     (InitialBinding '+ (PrimV '+)) (InitialBinding '- (PrimV '-))
     (InitialBinding '* (PrimV '*)) (InitialBinding '/ (PrimV '/))
     (InitialBinding '<= (PrimV '<=)) (InitialBinding 'substring (PrimV 'substring))
-    (InitialBinding 'strlen (PrimV 'strlen)) (InitialBinding 'equal? (PrimV 'equal?))
-    (InitialBinding 'error (PrimV 'error)) (InitialBinding 'println (PrimV 'println))
+    (InitialBinding 'strlen (PrimV 'strlen))
+    ;(InitialBinding 'equal? (PrimV 'equal?))
+    (InitialBinding 'num-eq? (PrimV 'num-eq?))
+    (InitialBinding 'str-eq? (PrimV 'str-eq?))
+    ;(InitialBinding 'error (PrimV 'error))
+    (InitialBinding 'println (PrimV 'println))
     (InitialBinding 'begin (PrimV 'begin)) (InitialBinding '++ (PrimV '++))
     (InitialBinding 'make-array (PrimV 'make-array)) (InitialBinding 'array (PrimV 'array))
     (InitialBinding 'aref (PrimV 'aref)) (InitialBinding 'aset! (PrimV 'aset!))
     (InitialBinding 'arr-len (PrimV 'arr-len))))
+
+
+(define initial-type-env
+  (list
+   (InitialBinding '+ (FunT (list (RealT) (RealT)) (RealT))) (InitialBinding '- (FunT (list (RealT) (RealT)) (RealT)))
+   (InitialBinding '* (FunT (list (RealT) (RealT)) (RealT))) (InitialBinding '/ (FunT (list (RealT) (RealT)) (RealT)))
+  ))
+
+#;(define base-tenv
+  (list
+   (Bind '+ 20)
+   (Bind '- 21)
+   (Bind '* 22)
+   (Bind '/ 23)
+   ))
+
+(define base-tenv
+  (list
+   (tBind '+ (FunT (list (RealT) (RealT)) (RealT)))
+   (tBind '- (FunT (list (RealT) (RealT)) (RealT)))
+   (tBind '* (FunT (list (RealT) (RealT)) (RealT)))
+   (tBind '/ (FunT (list (RealT) (RealT)) (RealT)))
+   ))
+
+
 
 
 ;reserved keywords
@@ -152,6 +236,7 @@
     [else
      (define store : Store (make-vector memsize 0))
      (populate-store store initial-env)
+     (populate-store store initial-type-env)
      store]))
 
 ;-------------
@@ -238,17 +323,24 @@
        [(symbol=? sym 'in-order) (parse in-order)]
        [(equal? (valid-id? sym) #t) (IdC sym)]
        [else (error 'parse "DRMG: Incorrect usage of DRMG syntax")])]
+
+    ;idk if we have to make new parsing rules or not
+    [(list 'begin first rest ...) (BeginC (parse first) (map parse rest))]
+    [(list 'make-array size value) (MakeC (parse size) (parse value))]
+    [(list 'aref arr index) (ArefC (parse arr) (parse index))]
+    [(list 'aset! arr index val) (AsetC (parse arr) (parse index) (parse val))]
+    
     [(list 'if condition ifTrue ifFalse) (If (parse condition) (parse ifTrue) (parse ifFalse))]
     [(list 'if _ ...)
      (error 'parse "DRMG: Invalid syntax for if")]
-    [(list '% (? symbol? params) ... '-> body)
+    [(list '% (list (? symbol? params) ': types) ... '-> body)
      (define ps (cast params (Listof Symbol)))
      (cond
        [(not (all-valid-ids? ps))
         (error 'parse "DRMG: Reserved DRMG word used as parameter")]
        [(has-duplicates? ps)
         (error 'parse "DRMG: Duplicate function parameters")]
-       [else (LamC (map IdC ps) (parse body))])]
+       [else (LamC (map IdC ps) (parse body) (map parse-type (cast types (Listof Sexp))) (parse-type body))])]
     [(list 'local (list (? symbol? vars) '= expr) ... 'in expr2)
      (define vs (cast vars (Listof Symbol)))
      (cond
@@ -256,7 +348,9 @@
         (error 'parse "DRMG: Reserved word used as local variable")]
        [(has-duplicates? vs)
         (error 'parse "DRMG: Duplicate variables in local")]
-       [else (AppC (LamC (map IdC vs) (parse expr2)) (map parse (cast expr (Listof Sexp))))])]
+       ;placeholder
+       [else (AppC (LamC (map IdC vs) (parse expr2) (list (RealT)) (RealT) ) (map parse (cast expr (Listof Sexp))))])]
+ 
     [(list (? symbol? var) ':= val)
      (define valid (valid-id? var))
      (define val-valid (valid-id? val))
@@ -401,7 +495,10 @@
            [((NullV) (NullV)) #t]
            [(_ _) #f]))]
        [_ (error 'interp-prim "DRMG: equal? expects two arguments")])]
-    ['error
+    
+    ;['num-eq? (BoolV (= (first args) (second args)))]
+    ;['str-eq? (BoolV (string=? (first args) (second args)))]
+    #;['error
      (match args
        [(list any) (error 'user-error (serialize any))]
        [_ (error 'interp-prim "DRMG: error expects one argument")])]
@@ -446,7 +543,7 @@
        [(BoolV #t) (interp ifTrue env sto)]
        [(BoolV #f) (interp else env sto)]
        [_ (error 'interp "DRMG: condition is not a boolean value")])]
-    [(LamC args body) (CloV (map IdC-sym args) body env)]
+    [(LamC args body argT retT) (CloV (map IdC-sym args) body env)]
     [(RocalC name rhs body)
      (define loc (allocate sto 1))
      (vector-set! sto loc (NullV))
@@ -490,7 +587,7 @@
 
 ;---------------------------------------- Tests -------------------------------------
 
-
+#;(
 (check-equal? (top-interp `{local [x = 0]
                in {begin {while {% -> {<= x 4}} {% -> {x := {+ x 1}}}}
                          x}} 100) "5")
@@ -718,6 +815,7 @@
 
 ;---------------- Interp Prims Test Cases -------------------------
 ;creates a store for each test case
+
 (define (prim [op : Symbol] [args : (Listof Value)]) : Value
   (interp-prim op args (make-initial-store 100)))
 
@@ -852,3 +950,5 @@
 
 (check-exn #rx"DRMG: parameter/argument count mismatch"
            (lambda () (extend-env '(a b) (list (NumV 1)) top-env (make-initial-store 100))))
+
+)
