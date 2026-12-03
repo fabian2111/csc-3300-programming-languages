@@ -4,7 +4,7 @@
 ;Full project implemented
 
 ; --------------- Type Definitions ----------------------
-(define-type ExprC (U NumC IdC StrC If LamC AppC MutC RocalC BeginC MakeC ArefC AsetC))
+(define-type ExprC (U NumC IdC StrC If LamC AppC RocalC BeginC ArrC MakeC ArefC AsetC))
 (define-type Value (U NumV BoolV StrV CloV PrimV NullV ArrV))
 (define-type Env (Listof Bind))
 
@@ -15,7 +15,8 @@
 (struct StrC ([str : String]) #:transparent)
 (struct StrV ([str : String]) #:transparent)
 (struct If ([expr : ExprC] [ifTrue : ExprC] [else : ExprC]) #:transparent)
-(struct LamC ([arg : (Listof IdC)] [body : ExprC] [argT : (Listof Ty)] [retT : Ty]) #:transparent)
+(struct LamC ([arg : (Listof IdC)] [body : ExprC] [argT : (Listof Ty)]) #:transparent)
+;(struct LamC ([arg : (Listof IdC)] [body : ExprC] [argT : (Listof Ty)] [retT : Ty]) #:transparent)
 ;(struct LamC ([arg : (Listof IdC)] [body : ExprC]) #:transparent)
 (struct AppC ([fun : ExprC] [args : (Listof ExprC)]) #:transparent)
 (struct PrimV ([op : Symbol]) #:transparent)
@@ -24,8 +25,12 @@
 (struct ArrC ([values : (Listof ExprC)]) #:transparent)
 (struct ArrV ([loc : Location] [len : Natural]) #:transparent)
 (struct NullV () #:transparent)
-(struct MutC ([var : IdC] [val : ExprC]) #:transparent)
-(struct RocalC ([name : IdC] [rhs : ExprC] [body : ExprC]) #:transparent)
+
+;looks like its not needed
+;(struct MutC ([var : IdC] [val : ExprC]) #:transparent)
+
+;(struct RocalC ([name : IdC] [rhs : ExprC] [body : ExprC]) #:transparent)
+(struct RocalC ([name : IdC] [rhs : ExprC] [body : ExprC] [argT : Ty]) #:transparent)
 
 
 (struct BeginC ([init-expr : ExprC] [rest : (Listof ExprC)]) #:transparent)
@@ -54,30 +59,38 @@
 
 ;takes in a s expression and returns a type
 
-;dont know how we are supposed to parse the types
+;takes in a s expression and parses a type 
 (define (parse-type [s : Sexp]) : Ty
   (match s
     ['Real (RealT)]
     ['String (StrT)]
     ['Bool (BoolT)]
     ['Null (NullT)]
-   
-    
-    ))
+    [(list 'Arr arrType) (ArrT (parse-type arrType))]
+    [(list argT ... '-> retT) (FunT (map parse-type (cast argT (Listof Sexp))) (parse-type retT))]))
 
+(check-equal? (parse-type 'Real) (RealT))
+(check-equal? (parse-type 'String) (StrT))
+(check-equal? (parse-type 'Bool) (BoolT))
+(check-equal? (parse-type 'Null) (NullT))
+(check-equal? (parse-type '{Arr Real}) {ArrT (RealT)})
+(check-equal? (parse-type '{Real Real -> String}) (FunT (list (RealT) (RealT)) (StrT)))
+
+;takes in a list of symbols, list of types, and the type environment and extends the environment
+;by adding more type bindings to that environment using the list of symbols and types
 (define (extend-tenv [syms : (Listof IdC)] [types : (Listof Ty)] [env : TEnv]) : TEnv
   (match* (syms types)
     [('() '()) env]
     [((cons (IdC s) rsyms) (cons ftypes rtypes)) (cons (tBind s ftypes) (extend-tenv rsyms rtypes env))]))
 
-
+;need this since two parameters
 (define (tc-args [args : (Listof ExprC)] [env : TEnv]) : (Listof Ty)
   (match args
     ['() '()]
     [(cons f r) (define arg-type (type-check f env))
                 (cons arg-type (tc-args r env))]))
 
-
+;takes in a symbol and the type environment and looks to see if there is a type binding for that symbol
 (define (lookup-type [sym : Symbol] [env : TEnv]) : Ty
   (match env
     ['() (error 'lookup-type "DRMG: cannot find type binding for symbol")]
@@ -85,19 +98,55 @@
                     (tBind-type f)
                     (lookup-type sym r))]))
 
+(define (type-check-list [expr-list : (Listof ExprC)] [env : TEnv] [val-type : Ty]) : Ty
+  (match expr-list
+    ['() val-type]
+    [(cons f r) (if (equal? (type-check f env) val-type)
+                    (type-check-list r env val-type)
+                    (error 'type-check "DRMG: all elements in array must be of the same type"))]))
+
 (define (type-check [e : ExprC] [env : TEnv]) : Ty
   ;do some type checking here
   
+  
   ;same thing with parse types, im not fully sure if this is the way to type check
   (match e
-    [(NumC n) (RealT)]
-    [(StrC s) (StrT)]
+    [(NumC _) (RealT)]
+    [(StrC _) (StrT)]
     [(IdC s) (lookup-type s env)]
-    ;[(ArrC vals)
+
+    ;this is a bit iffy, idk if we have to deal with empty arrays
+    [(ArrC vals)
+     (define val-type (type-check (first vals) env))
+     (ArrT (type-check-list (rest vals) env val-type))]
+
+    [(If cond ifTrue else)
+     (define cond-type (type-check cond env))
+     (define ifTrue-type (type-check ifTrue env))
+     (define else-type (type-check else env))
+
+     (if (equal? cond-type (BoolT))
+                               (if (equal? ifTrue-type else-type)
+                                   ifTrue-type
+                                   (error 'type-check "DRMG: if expressions for then and else must have matching types"))
+                               (error 'type-check "DRMG: condition must be of a boolean type"))]
+    
+    
     ;doesnt' work yet
-    #;[(BeginC init-expr rest) (type-check rest env)]
-    [(MakeC size value) (ArrT (type-check value env))]
-    [(ArefC arr index) (type-check arr env)]
+    [(BeginC init-expr rest-expr) (define expr-list (cons init-expr rest-expr))
+                                  (type-check (last expr-list) env)]
+    [(MakeC size value) (if (equal? (type-check size env) (RealT))
+                            (ArrT (type-check value env))
+                            (error 'type-check "DRMG: array size must be of type Real"))]
+    [(ArefC arr index) (define arr-type (type-check arr env))
+                       (if (ArrT? arr-type)
+                           (ArrT-arrType arr-type)
+                           (error 'type-check "DRMG: first argument of aref must be of type Arr"))
+
+
+                       ]
+    
+  
  
 
     ;a bit of bs on this one, lowkey on all of them
@@ -106,13 +155,15 @@
                            (if (and (ArrT? arr-type) (equal? (ArrT-arrType arr-type) val-type))
                                arr-type
                                (error 'type-check "DRMG: incorrect type for array"))]
-
    
-    [(LamC arg body argT retT)
+    [(RocalC (IdC name) rhs body argT) (define given-arg-type (type-check rhs env))
+                                       (if (equal? given-arg-type argT)
+                                           (FunT (list argT) (type-check body (cons (tBind name argT) env)))
+                                           (error 'type-check "DRMG: the given expression type must match the declared type"))]
 
-     (if (equal? (type-check body (extend-tenv arg argT env)) retT)
-                                   (FunT argT retT)
-                                   (error 'tc "DRMG: lamC type mismatch"))]
+
+
+    [(LamC arg body argT) (FunT argT (type-check body (extend-tenv arg argT env)))]
 
 
     ;copied straight from book
@@ -120,11 +171,21 @@
                      (define args-type (tc-args args env))
                      (cond
                        [(not (FunT? fun-type)) (error 'type-check "DRMG: not a function")]
-                       [(not (equal? (FunT-args fun-type) args-type)) (error 'type-check "DRMG: args type mismatch")]
+                       [(not (equal? (FunT-args fun-type) args-type))
+                        (error 'type-check "DRMG: given arguments do not match the argument types of the applied function")]
                        [else (FunT-rt fun-type)])]
 
-     
   ))
+
+
+(check-equal? (type-check (NumC 2) '()) (RealT))
+(check-equal? (type-check (StrC "hi") '()) (StrT))
+(check-equal? (type-check (IdC 'x) (list (tBind 'x (BoolT)))) (BoolT))
+(check-equal? (type-check (ArrC (list (NumC 3) (NumC 1))) '()) (ArrT (RealT)))
+
+(check-exn (regexp "DRMG: all elements in array must be of the same type") (lambda () (type-check (ArrC (list (NumC 3) (StrC "hi"))) '())))
+
+
 
 
 
@@ -137,7 +198,7 @@
 
 
 ;the s-expression for the while function
-(define while
+#;(define while
   '{rocal [loop = {% guard body ->
                      {if {guard}
                          {begin {body} {loop guard body}}
@@ -145,7 +206,7 @@
     in loop})
 
 ;the s-expression for the in-order function
-(define in-order
+#;(define in-order
   '{% arr arrlen ->
       {local [curLoc = 0] [res = false] in
         {begin
@@ -168,15 +229,15 @@
    (Bind 'str-eq? 11)
    ;(Bind 'error 11)
 
-   (Bind 'println 12) 
-   (Bind 'begin 13)
-   (Bind '++ 14)
+   ;(Bind 'println 12) 
+   (Bind 'begin 12)
+   ;(Bind '++ 14)
    
-   (Bind 'make-array 15)
-   (Bind 'array 16)
-   (Bind 'aref 17)
-   (Bind 'aset! 18)
-   (Bind 'arr-len 19)
+   (Bind 'make-array 13)
+   ;(Bind 'array 14)
+   (Bind 'aref 14)
+   (Bind 'aset! 15)
+   ;(Bind 'arr-len 19)
    
 
    ))
@@ -192,11 +253,16 @@
     (InitialBinding 'num-eq? (PrimV 'num-eq?))
     (InitialBinding 'str-eq? (PrimV 'str-eq?))
     ;(InitialBinding 'error (PrimV 'error))
-    (InitialBinding 'println (PrimV 'println))
-    (InitialBinding 'begin (PrimV 'begin)) (InitialBinding '++ (PrimV '++))
-    (InitialBinding 'make-array (PrimV 'make-array)) (InitialBinding 'array (PrimV 'array))
-    (InitialBinding 'aref (PrimV 'aref)) (InitialBinding 'aset! (PrimV 'aset!))
-    (InitialBinding 'arr-len (PrimV 'arr-len))))
+    ;(InitialBinding 'println (PrimV 'println))
+    (InitialBinding 'begin (PrimV 'begin))
+    ;(InitialBinding '++ (PrimV '++))
+    (InitialBinding 'make-array (PrimV 'make-array))
+    ;(InitialBinding 'array (PrimV 'array))
+    (InitialBinding 'aref (PrimV 'aref))
+    (InitialBinding 'aset! (PrimV 'aset!))
+    ;(InitialBinding 'arr-len (PrimV 'arr-len))
+    )
+  )
 
 
 (define initial-type-env
@@ -215,10 +281,19 @@
 
 (define base-tenv
   (list
+   (tBind 'true (BoolT))
+   (tBind 'false (BoolT))
    (tBind '+ (FunT (list (RealT) (RealT)) (RealT)))
    (tBind '- (FunT (list (RealT) (RealT)) (RealT)))
    (tBind '* (FunT (list (RealT) (RealT)) (RealT)))
    (tBind '/ (FunT (list (RealT) (RealT)) (RealT)))
+   (tBind '<= (FunT (list (RealT) (RealT)) (BoolT)))
+   (tBind 'substring (FunT (list (StrT) (RealT) (RealT)) (StrT)))
+   (tBind 'strlen (FunT (list (StrT)) (RealT)))
+   (tBind 'num-eq? (FunT (list (RealT) (RealT)) (BoolT)))
+   (tBind 'str-eq? (FunT (list (StrT) (StrT)) (BoolT)))
+   
+   
    ))
 
 
@@ -236,7 +311,7 @@
     [else
      (define store : Store (make-vector memsize 0))
      (populate-store store initial-env)
-     (populate-store store initial-type-env)
+     ;(populate-store store initial-type-env)
      store]))
 
 ;-------------
@@ -319,8 +394,8 @@
     [(? string? s) (StrC s)]
     [(? symbol? sym)
      (cond
-       [(symbol=? sym 'while) (parse while)]
-       [(symbol=? sym 'in-order) (parse in-order)]
+       #;[(symbol=? sym 'while) (parse while)]
+       #;[(symbol=? sym 'in-order) (parse in-order)]
        [(equal? (valid-id? sym) #t) (IdC sym)]
        [else (error 'parse "DRMG: Incorrect usage of DRMG syntax")])]
 
@@ -333,34 +408,45 @@
     [(list 'if condition ifTrue ifFalse) (If (parse condition) (parse ifTrue) (parse ifFalse))]
     [(list 'if _ ...)
      (error 'parse "DRMG: Invalid syntax for if")]
+    ;LamC
     [(list '% (list (? symbol? params) ': types) ... '-> body)
+     ;(printf "test: ~v" types)
      (define ps (cast params (Listof Symbol)))
      (cond
        [(not (all-valid-ids? ps))
         (error 'parse "DRMG: Reserved DRMG word used as parameter")]
        [(has-duplicates? ps)
         (error 'parse "DRMG: Duplicate function parameters")]
-       [else (LamC (map IdC ps) (parse body) (map parse-type (cast types (Listof Sexp))) (parse-type body))])]
-    [(list 'local (list (? symbol? vars) '= expr) ... 'in expr2)
+       ;[else (LamC (map IdC ps) (parse body) (map parse-type (cast types (Listof Sexp))) (parse-type body))]
+       [else (LamC (map IdC ps) (parse body) (map parse-type (cast types (Listof Sexp))))]
+
+
+       )]
+    ;Local
+    [(list 'local (list (? symbol? vars) ': types '= expr) ... 'in expr2)
      (define vs (cast vars (Listof Symbol)))
      (cond
        [(not (all-valid-ids? vs))
         (error 'parse "DRMG: Reserved word used as local variable")]
        [(has-duplicates? vs)
         (error 'parse "DRMG: Duplicate variables in local")]
-       ;placeholder
-       [else (AppC (LamC (map IdC vs) (parse expr2) (list (RealT)) (RealT) ) (map parse (cast expr (Listof Sexp))))])]
- 
-    [(list (? symbol? var) ':= val)
+       ;placeholder for types
+       [else (AppC (LamC (map IdC vs) (parse expr2) (map parse-type (cast types (Listof Sexp)))) (map parse (cast expr (Listof Sexp))))])]
+   
+
+    ;mutations
+    #;[(list (? symbol? var) ':= val)
      (define valid (valid-id? var))
      (define val-valid (valid-id? val))
      (if (not valid) 
          (error 'parse "DRMG: Reserved word used as variable")
          (MutC (IdC var) (parse val)))]
-    [(list 'rocal (list (? symbol? name) '= expr) 'in body)
+    ;rocal
+    [(list 'rocal (list (? symbol? name) ': type '= expr) 'in body)
      (cond
-       [(valid-id? name) (RocalC (IdC name) (parse expr) (parse body))]
+       [(valid-id? name) (RocalC (IdC name) (parse expr) (parse body) (parse-type type))]
        [else (error 'parse "DRMG: reserved word used as rocal variable ")])]
+    ;application
     [(list fun args ...) (AppC (parse fun) (map parse args))]
     [_ (error 'parse "DRMG: Invalid syntax")])) 
 
@@ -482,8 +568,10 @@
           [(> n2 (string-length s))
            (error 'interp-prim "DRMG: Range exceeds string length ")]
           [else (StrV (substring s n1 n2))])]
-       [_ (error 'interp-prim "DRMG: Invalid substring arguments")])]
-    ['equal?
+       ;[_ (error 'interp-prim "DRMG: Invalid substring arguments")]
+       
+       )]
+    #;['equal?
      (match args
        [(list v1 v2)
         (BoolV
@@ -496,8 +584,12 @@
            [(_ _) #f]))]
        [_ (error 'interp-prim "DRMG: equal? expects two arguments")])]
     
-    ;['num-eq? (BoolV (= (first args) (second args)))]
-    ;['str-eq? (BoolV (string=? (first args) (second args)))]
+    ['num-eq? (match args
+                [(list (NumV a) (NumV b)) (BoolV (= a b))])]
+    ['str-eq? (match args
+                [(list (StrV a) (StrV b)) (BoolV (string=? a b))])]
+
+     ;(BoolV (string=? (first args) (second args)))]
     #;['error
      (match args
        [(list any) (error 'user-error (serialize any))]
@@ -509,7 +601,8 @@
      (match args
        [(list (NumV (? exact-positive-integer? n)) v)
         (new-array (repeat-value n v) sto)]
-       [_ (error 'interp-prim "DRMG: make-array expects a positive integer size and a value")])]
+       ;[_ (error 'interp-prim "DRMG: make-array expects a positive integer size and a value")]
+       )]
     ['array (new-array args sto)]
     ['aref
      (match args
@@ -528,6 +621,35 @@
        [_ (error 'interp-prim "DRMG: arr-len expects an array")])]
     [_ (error 'interp-prim "DRMG: Unknown primitive operator")]))
 
+#;(
+(struct BeginC ([init-expr : ExprC] [rest : (Listof ExprC)]) #:transparent)
+(struct MakeC ([size : ExprC] [value : ExprC]) #:transparent)
+(struct ArefC ([array : ExprC] [index : ExprC]) #:transparent)
+(struct AsetC ([array : ExprC] [index : ExprC] [value : ExprC]) #:transparent)
+(struct AppC ([fun : ExprC] [args : (Listof ExprC)]) #:transparent)
+
+)
+
+;trying to do reuse the begin, make-array, etc as prim ops, if it doesn't work, just do the original way of
+;adding interp cases for them
+(define (desugar-expr [e : ExprC]) : ExprC
+  (match e
+
+    [(NumC n) (NumC n)]
+    [(StrC s) (StrC s)]
+    [(IdC s) (IdC s)]
+    [(If cond ifTrue else) (If (desugar-expr cond) (desugar-expr ifTrue) (desugar-expr else))]
+    [(LamC args body argT) (LamC args (desugar-expr body) argT)]
+    [(AppC fun args) (AppC (desugar-expr fun) (map desugar-expr args))]
+    [(RocalC name rhs body argT) (RocalC name (desugar-expr rhs) (desugar-expr body) argT)]
+    [(ArrC vals) (ArrC (map desugar-expr vals))]
+    
+    [(BeginC init rest) (AppC (IdC 'begin) (cons (desugar-expr init) (map desugar-expr rest)))]
+    [(MakeC size value) (AppC (IdC 'make-array) (list size value))]
+    [(ArefC arr index) (AppC (IdC 'aref) (list arr index))]
+    [(AsetC arr index val) (AppC (IdC 'aset!) (list arr index val))]))
+
+
 ; ------------------------------- Interp ------------------------------------------------
 
 ;takes in an exprC and an environment and it uses the
@@ -543,14 +665,14 @@
        [(BoolV #t) (interp ifTrue env sto)]
        [(BoolV #f) (interp else env sto)]
        [_ (error 'interp "DRMG: condition is not a boolean value")])]
-    [(LamC args body argT retT) (CloV (map IdC-sym args) body env)]
-    [(RocalC name rhs body)
+    [(LamC args body argT) (CloV (map IdC-sym args) body env)]
+    [(RocalC name rhs body argT)
      (define loc (allocate sto 1))
      (vector-set! sto loc (NullV))
      (define new-env (cons (Bind (IdC-sym name) loc) env))
      (vector-set! sto loc (interp rhs new-env sto))
      (interp body new-env sto)]
-    [(MutC var val)
+    #;[(MutC var val)
      (define location (lookup (IdC-sym var) env))
      (vector-set! sto location (interp val env sto))
      (NullV)]
@@ -571,18 +693,20 @@
 ;----------------------------- top interp -------------------------------
 
 ;takes in a sexp and a memory size and returns a serialized string containing a value
-(define (top-interp [s : Sexp] [memsize : Natural]) : String
+#;(define (top-interp [s : Sexp] [memsize : Natural]) : String
   (serialize (interp (parse s) top-env (make-initial-store memsize))))
 
 
 ;drmg 7, kinda guessed at some of it, removed memsize for testing, might have to readd when turning it in
-#;(define (top-interp [s : Sexp]) : String
+(define (top-interp [s : Sexp]) : String
     (define parsed-expr (parse s))
-    (define type-checked (type-check (parse-type s) base-tenv))
-    (define interped-expr (interp parsed-expr top-env (make-initial-store 2000)))
+    (define type-checked (type-check parsed-expr base-tenv))
+    (define desugared (desugar-expr parsed-expr))
+    (define interped-expr (interp desugared top-env (make-initial-store 2000)))
     (serialize interped-expr))
   
   ;(serialize (interp (parse s) top-env (make-initial-store 2000))))
+
 
 
 ;---------------------------------------- Tests -------------------------------------
