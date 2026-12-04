@@ -86,7 +86,7 @@
 ;takes in a symbol and the type environment and looks to see if there is a type binding for that symbol
 (define (lookup-type [sym : Symbol] [env : TEnv]) : Ty
   (match env
-    ['() (error 'lookup-type "DRMG: cannot find type binding for symbol")]
+    ['() (error 'lookup-type "DRMG: cannot find type binding for symbol")]  
     [(cons f r) (if (symbol=? (tBind-sym f) sym)
                     (tBind-type f)
                     (lookup-type sym r))]))
@@ -107,8 +107,6 @@
     [(NumC _) (RealT)]
     [(StrC _) (StrT)]
     [(IdC s) (lookup-type s env)]
-
-    ;this is a bit iffy, idk if we have to deal with empty arrays
     [(ArrC vals)
      (define val-type (type-check (first vals) env))
      (ArrT (type-check-list (rest vals) env val-type))]
@@ -123,9 +121,8 @@
                                    ifTrue-type
                                    (error 'type-check "DRMG: if expressions for then and else must have matching types"))
                                (error 'type-check "DRMG: condition must be of a boolean type"))]
-    
-    
-    ;doesnt' work yet
+   
+
     [(BeginC init-expr rest-expr) (define expr-list (cons init-expr rest-expr))
                                   (type-check (last expr-list) env)]
     [(MakeC size value) (if (equal? (type-check size env) (RealT))
@@ -137,9 +134,6 @@
                            (error 'type-check "DRMG: first argument of aref must be of type Arr"))]
     
   
-
-
-    ;a bit of bs on this one, lowkey on all of them
     [(AsetC arr index val) (define val-type (type-check val env))
                            (define arr-type (type-check arr env))
                            (if (and (ArrT? arr-type) (equal? (ArrT-arrType arr-type) val-type))
@@ -170,9 +164,6 @@
 (check-equal? (type-check (ArrC (list (NumC 3) (NumC 1))) '()) (ArrT (RealT)))
 
 (check-exn (regexp "DRMG: all elements in array must be of the same type") (lambda () (type-check (ArrC (list (NumC 3) (StrC "hi"))) '())))
-
-
-
 
 
 ;Store
@@ -421,8 +412,6 @@
     [else (error 'array "DRMG: index ~v out of range for array of length ~v" idx len)]))
 
 
-; Remove ts
-
 
 ;----------------- Println/read-input Helpers -------------------
 
@@ -622,7 +611,106 @@
 
 ;---------------------------------------- Tests -------------------------------------
 
-;#;(
+
+(check-equal?(concat-drmg (list (PrimV '+)))"#<primop>")
+(check-equal? (check-index 2 4) 2)
+
+;; new-array: empty arrays are not allowed
+(check-exn
+ #rx"DRMG: arrays need at least one cell"
+ (lambda ()
+   (new-array '() (make-initial-store 100))))
+
+;; check-index: index is out of range
+(check-exn
+ #rx"DRMG: index"
+ (lambda ()
+   (check-index 3 3)))
+
+
+(check-exn
+ #rx"DRMG: the given expression type must match the declared type"
+ (lambda ()
+   (type-check
+    (RocalC (IdC 'x) (NumC 5) (IdC 'x) (StrT))
+    '())))
+;; Error: applying a non-function
+(check-exn
+ #rx"DRMG: not a function"
+ (lambda ()
+   (type-check
+    (AppC (NumC 5) (list (NumC 1)))
+    '())))
+
+;; Error: argument types do not match
+(check-exn
+ #rx"DRMG: given arguments do not match the argument types of the applied function"
+ (lambda ()
+   (type-check
+    (AppC
+     (RocalC (IdC 'x) (NumC 5) (IdC 'x) (RealT))
+     (list (StrC "wrong")))
+    '())))
+
+ (check-equal?
+ (type-check (BeginC (NumC 1) (list (StrC "hello"))) '())
+ (StrT))
+
+(check-equal?
+ (type-check (MakeC (NumC 3) (NumC 0)) '())
+ (ArrT (RealT)))
+
+(check-exn
+ #rx"DRMG: array size must be of type Real"
+ (lambda ()
+   (type-check (MakeC (StrC "three") (NumC 0)) '())))
+
+
+(check-equal?
+ (type-check
+  (ArefC (ArrC (list (NumC 5) (NumC 6))) (NumC 1))
+  '())
+ (RealT))
+
+
+(check-exn
+ #rx"DRMG: first argument of aref must be of type Arr"
+ (lambda ()
+   (type-check (ArefC (NumC 5) (NumC 0)) '())))
+
+(check-equal?
+ (type-check
+  (AsetC (ArrC (list (NumC 5) (NumC 6))) (NumC 1) (NumC 9))
+  '())
+ (ArrT (RealT)))
+
+(check-exn
+ #rx"DRMG: incorrect type for array"
+ (lambda ()
+   (type-check
+    (AsetC (ArrC (list (NumC 5) (NumC 6))) (NumC 1) (StrC "wrong"))
+    '())))
+;; Error: condition is not boolean
+(check-exn
+ #rx"DRMG: condition must be of a boolean type"
+ (lambda ()
+   (type-check
+    (If (NumC 1) (NumC 2) (NumC 3))
+    base-tenv)))
+
+;; Error: then and else branches have different types
+(check-exn
+ #rx"DRMG: if expressions for then and else must have matching types"
+ (lambda ()
+   (type-check
+    (If (IdC 'true) (NumC 2) (StrC "hello"))
+    base-tenv)))
+
+
+
+(check-exn
+  #rx"DRMG: cannot find type binding for symbol"
+  (lambda () (lookup-type 'missing '())))
 
 (check-exn (regexp "DRMG:") (lambda () (make-initial-store 0)))
 (check-equal?(serialize (NullV)) "null")
@@ -643,30 +731,6 @@
 
 ;------------------ Concat (++) ------------------
 
-#;(
-
-(check-equal? (concat-drmg (list (PrimV '+))) "#<primop>")
-(check-equal? (concat-drmg '())"")
-(check-equal? (concat-drmg (list (StrV "Hello"))) "Hello")
-(check-equal? (concat-drmg (list (NumV 42)))"42")
-(check-equal? (concat-drmg (list (BoolV #t)))"true")
-(check-equal? (concat-drmg (list (BoolV #f)))"false")
-(check-equal? (concat-drmg (list (StrV "Hello ") (StrV "World"))) "Hello World")
-(check-equal? (concat-drmg (list (StrV "A") (StrV "B") (StrV "C"))) "ABC")
-(check-equal? (concat-drmg (list (StrV "Age: ") (NumV 20))) "Age: 20")
-(check-equal? (concat-drmg (list (NumV 5) (StrV " apples"))) "5 apples")
-(check-equal? (concat-drmg (list (StrV "Result: ") (BoolV #t))) "Result: true")
-(check-equal? (concat-drmg (list (NumV 10) (StrV " + ") (NumV 5))) "10 + 5")
-(check-equal?
- (concat-drmg
-  (list (StrV "Player: ")
-        (StrV "Rock")
-        (StrV ", Score: ")
-        (NumV 10)
-        (StrV ", Winner: ")
-        (BoolV #t))))
-
-)
 ;begin
 (check-equal? (interp-prim 'begin (list {NumV 3} {StrV "test"})(make-initial-store 50)) {StrV "test"} )
 (check-equal? (interp-prim 'begin (list {NumV 6}) (make-initial-store 50) ) {NumV 6})
@@ -731,7 +795,28 @@
 
 ; Test serializing primitive operators
 (check-equal? (serialize (PrimV '+)) "#<primop>")
-;---------------------- Parser Test ---------------------------
+
+; ------------------------- desugar-function tests ---------------------
+;; ArrC: recursively desugars each array element
+(check-equal?
+ (desugar-expr (ArrC (list (NumC 5) (NumC 6))))
+ (ArrC (list (NumC 5) (NumC 6))))
+
+;; BeginC: desugars into an application of begin
+(check-equal?
+ (desugar-expr (BeginC (NumC 1) (list (NumC 2) (NumC 3))))
+ (AppC (IdC 'begin) (list (NumC 1) (NumC 2) (NumC 3))))
+
+;; ArefC: desugars into an application of aref
+(check-equal?
+ (desugar-expr (ArefC (IdC 'arr) (NumC 1)))
+ (AppC (IdC 'aref) (list (IdC 'arr) (NumC 1)))) 
+
+;; AsetC: desugars into an application of aset!
+(check-equal?
+ (desugar-expr (AsetC (IdC 'arr) (NumC 1) (NumC 9)))
+ (AppC (IdC 'aset!) (list (IdC 'arr) (NumC 1) (NumC 9))))
+;---------------------- Parser Test ---------------------- -----
 ;Basic Test
 (check-equal? (parse 4) {NumC 4})
 (check-equal? (parse "test") {StrC "test"})
@@ -761,6 +846,21 @@
 (check-exn (regexp "DRMG: Reserved word used as local variable") (lambda () (parse '(local (local : String = "") in "World"))))
 (check-exn (regexp "DRMG: Reserved DRMG word used as parameter") (lambda () (parse '(% [if : Real] -> 3))))
 
+
+;; begin
+(check-equal?
+ (parse '{begin 1 2 3})
+ (BeginC (NumC 1) (list (NumC 2) (NumC 3))))
+
+;; aref
+(check-equal?
+ (parse '{aref arr 1})
+ (ArefC (IdC 'arr) (NumC 1)))
+
+;; aset!
+(check-equal?
+ (parse '{aset! arr 1 9})
+ (AsetC (IdC 'arr) (NumC 1) (NumC 9)))
 ;------------------------------- Interp Test Cases -----------------------
 
 ;; test setup: a store where x lives at a real location and holds (NumV 4)
@@ -823,11 +923,89 @@
               "6")
 
 
+
 ;---------------- Interp Prims Test Cases -------------------------
 ;creates a store for each test case
 
 (define (prim [op : Symbol] [args : (Listof Value)]) : Value
   (interp-prim op args (make-initial-store 100)))
+
+;makes a store for aref-tests
+(define (prim-array-aref-test) : Value
+  (define sto (make-initial-store 100))
+  (define arr (interp-prim 'array (list (NumV 5) (NumV 6) (NumV 7)) sto))
+  (interp-prim 'aref (list arr (NumV 1)) sto))
+
+(check-equal? (prim-array-aref-test) (NumV 6))
+
+;makes a temp-store
+(define (test-aset!) : Value
+  (define sto (make-initial-store 100))
+  (define arr (interp-prim 'array (list (NumV 5) (NumV 6) (NumV 7)) sto))
+  (interp-prim 'aset! (list arr (NumV 1) (NumV 99)) sto)
+  (interp-prim 'aref (list arr (NumV 1)) sto))
+
+(check-equal? (test-aset!) (NumV 99))
+
+(check-exn
+ #rx"DRMG: aset! expects an array, an index and a value"
+ (lambda ()
+   (prim 'aset! (list (NumV 5) (NumV 1) (NumV 99)))))
+
+;error for the arr-len
+(check-exn
+ #rx"DRMG: arr-len expects an array"
+ (lambda ()
+   (prim 'arr-len (list (NumV 5)))))
+
+;; array: creates an array from the given values
+(check-equal?
+ (prim 'array (list (NumV 5) (NumV 6) (NumV 7)))
+ (ArrV 16 3))
+
+;; array
+(check-equal?
+ (prim 'array (list (NumV 5) (NumV 6) (NumV 7)))
+ (ArrV 16 3))
+
+
+;; Division by zero
+(check-exn
+ #rx"DRMG: Division by zero"
+ (lambda ()
+   (prim '/ (list (NumV 10) (NumV 0)))))
+
+;; /: arguments are not two numbers
+(check-exn
+ #rx"DRMG: Expected two numbers"
+ (lambda ()
+   (prim '/ (list (NumV 10) (StrV "wrong")))))
+
+;; <=: arguments are not two numbers
+(check-exn
+ #rx"DRMG: Expected two numbers"
+ (lambda ()
+   (prim '<= (list (NumV 10) (StrV "wrong")))))
+;; num-eq?: equal numbers
+(check-equal?
+ (prim 'num-eq? (list (NumV 5) (NumV 5)))
+ (BoolV #t))
+
+;; num-eq?: different numbers
+(check-equal?
+ (prim 'num-eq? (list (NumV 5) (NumV 6)))
+ (BoolV #f))
+
+;; str-eq?: equal strings
+(check-equal?
+ (prim 'str-eq? (list (StrV "hello") (StrV "hello")))
+ (BoolV #t))
+
+;; str-eq?: different strings
+(check-equal?
+ (prim 'str-eq? (list (StrV "hello") (StrV "world")))
+ (BoolV #f))
+
 
 ;; arithmetic and comparison
 (check-equal? (prim '+ (list (NumV 2) (NumV 3))) (NumV 5))
@@ -917,15 +1095,8 @@
            (lambda () (interp-prim 'arr-len (list (NumV 4)) (make-initial-store 40))))
 (check-equal? (interp-prim 'arr-len (list (ArrV 20 5))
                            (make-initial-store 50)) (NumV 5))
-#;(check-exn  #rx"DRMG: Invalid substring arguments"
-            (lambda () (interp-prim 'substring (list (NumV 3)) (make-initial-store 50))))
-#;(check-exn (regexp "DRMG: Expected two numbers")
-           (lambda () (interp-prim '/ (list (StrV "d") (NumV 3)) (make-initial-store 50))))
-#;(check-exn (regexp "DRMG: Expected two numbers")
-           (lambda () (interp-prim '<= (list (StrV "d") (NumV 3)) (make-initial-store 50))))
 
-
-
+ 
 ;; rocal on a reserved word 
 (check-exn #rx"DRMG: reserved word used as rocal variable"
            (lambda () (parse '{rocal [if : Real = 1] in 2})))
