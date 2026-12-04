@@ -292,9 +292,7 @@
    (tBind 'strlen (FunT (list (StrT)) (RealT)))
    (tBind 'num-eq? (FunT (list (RealT) (RealT)) (BoolT)))
    (tBind 'str-eq? (FunT (list (StrT) (StrT)) (BoolT)))
-   
-   
-   ))
+  ))
 
 
 
@@ -394,8 +392,6 @@
     [(? string? s) (StrC s)]
     [(? symbol? sym)
      (cond
-       #;[(symbol=? sym 'while) (parse while)]
-       #;[(symbol=? sym 'in-order) (parse in-order)]
        [(equal? (valid-id? sym) #t) (IdC sym)]
        [else (error 'parse "DRMG: Incorrect usage of DRMG syntax")])]
 
@@ -418,10 +414,7 @@
        [(has-duplicates? ps)
         (error 'parse "DRMG: Duplicate function parameters")]
        ;[else (LamC (map IdC ps) (parse body) (map parse-type (cast types (Listof Sexp))) (parse-type body))]
-       [else (LamC (map IdC ps) (parse body) (map parse-type (cast types (Listof Sexp))))]
-
-
-       )]
+       [else (LamC (map IdC ps) (parse body) (map parse-type (cast types (Listof Sexp))))])]
     ;Local
     [(list 'local (list (? symbol? vars) ': types '= expr) ... 'in expr2)
      (define vs (cast vars (Listof Symbol)))
@@ -430,17 +423,8 @@
         (error 'parse "DRMG: Reserved word used as local variable")]
        [(has-duplicates? vs)
         (error 'parse "DRMG: Duplicate variables in local")]
-       ;placeholder for types
        [else (AppC (LamC (map IdC vs) (parse expr2) (map parse-type (cast types (Listof Sexp)))) (map parse (cast expr (Listof Sexp))))])]
    
-
-    ;mutations
-    #;[(list (? symbol? var) ':= val)
-     (define valid (valid-id? var))
-     (define val-valid (valid-id? val))
-     (if (not valid) 
-         (error 'parse "DRMG: Reserved word used as variable")
-         (MutC (IdC var) (parse val)))]
     ;rocal
     [(list 'rocal (list (? symbol? name) ': type '= expr) 'in body)
      (cond
@@ -620,16 +604,6 @@
        [(list (ArrV base len)) (NumV (ArrV-len (first args)))]
        [_ (error 'interp-prim "DRMG: arr-len expects an array")])]
     [_ (error 'interp-prim "DRMG: Unknown primitive operator")]))
-
-#;(
-(struct BeginC ([init-expr : ExprC] [rest : (Listof ExprC)]) #:transparent)
-(struct MakeC ([size : ExprC] [value : ExprC]) #:transparent)
-(struct ArefC ([array : ExprC] [index : ExprC]) #:transparent)
-(struct AsetC ([array : ExprC] [index : ExprC] [value : ExprC]) #:transparent)
-(struct AppC ([fun : ExprC] [args : (Listof ExprC)]) #:transparent)
-
-)
-
 ;trying to do reuse the begin, make-array, etc as prim ops, if it doesn't work, just do the original way of
 ;adding interp cases for them
 (define (desugar-expr [e : ExprC]) : ExprC
@@ -698,11 +672,11 @@
 
 
 ;drmg 7, kinda guessed at some of it, removed memsize for testing, might have to readd when turning it in
-(define (top-interp [s : Sexp]) : String
+(define (top-interp [s : Sexp] [memsize : Natural]) : String
     (define parsed-expr (parse s))
     (define type-checked (type-check parsed-expr base-tenv))
     (define desugared (desugar-expr parsed-expr))
-    (define interped-expr (interp desugared top-env (make-initial-store 2000)))
+    (define interped-expr (interp desugared top-env (make-initial-store memsize)))
     (serialize interped-expr))
   
   ;(serialize (interp (parse s) top-env (make-initial-store 2000))))
@@ -711,20 +685,7 @@
 
 ;---------------------------------------- Tests -------------------------------------
 
-#;(
-(check-equal? (top-interp `{local [x = 0]
-               in {begin {while {% -> {<= x 4}} {% -> {x := {+ x 1}}}}
-                         x}} 100) "5")
-
-(check-equal? (top-interp '{local [arr = {array 1 2 3}] in
-                             {in-order arr 3}} 50) "true")
-
-(check-equal? (top-interp '{local [arr = {array 1 3 3}] in
-                                       {in-order arr 3}} 50) "false")
-
-(check-equal? (top-interp '{local [arr = {array 3 2 1}] in
-                             {in-order arr 3}} 50) "false")
-
+;#;(
 
 (check-exn (regexp "DRMG:") (lambda () (make-initial-store 0)))
 (check-equal?(serialize (NullV)) "null")
@@ -803,13 +764,13 @@
 (check-equal? (top-interp 'true 50) "true")
 (check-equal? (top-interp 'false 50) "false")
 (check-equal? (top-interp '{if {<= {* 5 2} 11} 10 11} 50) "10")
-(check-equal? (top-interp '{local [x = 4] in {+ x 4}} 50) "8")
-(check-equal? (top-interp '{local [z = {+ 9 14}] [y = 98] in {+ z y}} 50) "121")
-(check-equal? (top-interp '{local [func = {% x -> {+ x 5}}] in {func 5}} 50) "10")
-(check-equal? (top-interp '{% x -> {+ x 1}} 50) "#<procedure>")
-(check-equal? (top-interp '{{% x -> {+ x 1}} 4} 50) "5")
+(check-equal? (top-interp '{local [x : Real = 4] in {+ x 4}} 50) "8")
+(check-equal? (top-interp '{local [z : Real = {+ 9 14}] [y = 98] in {+ z y}} 50) "121")
+(check-equal? (top-interp '{local [func : {Real -> Real} = {% [x : Real] -> {+ x 5}}] in {func 5}} 50) "10")
+(check-equal? (top-interp '{% [x : Real] -> {+ x 1}} 50) "#<procedure>")
+(check-equal? (top-interp '{{% [x : Real] -> {+ x 1}} 4} 50) "5")
 (check-equal? (top-interp '{{% -> {+ 4 10}}} 50) "14")
-(check-equal? (top-interp '({% x -> {+ x 1}} {* 2 10}) 50) "21")
+(check-equal? (top-interp '({% [x : Real] -> {+ x 1}} {* 2 10}) 50) "21")
 
 ;----------------------- Serialize Tests----------------------
 ; Test serializing numbers
@@ -837,9 +798,9 @@
 (check-equal? (parse "test") {StrC "test"})
 (check-equal? (parse 'Hello) {IdC 'Hello})
 (check-equal? (parse '{if true 10 20}) (If (IdC 'true) (NumC 10) (NumC 20)))
-(check-equal? (parse '{% x y -> x}) (LamC (list (IdC 'x) (IdC 'y)) (IdC 'x)))
+(check-equal? (parse '{% [x : Real] [y : Real] -> x}) (LamC (list (IdC 'x) (IdC 'y)) (IdC 'x) (list (RealT) (RealT))))
 (check-equal? (parse '{+ 2 3}) (AppC (IdC '+) (list (NumC 2) (NumC 3))))
-(check-equal? (parse '{% x y -> x}) (LamC (list (IdC 'x) (IdC 'y)) (IdC 'x)))
+(check-equal? (parse '{% [x : String] [y : String] -> x}) (LamC (list (IdC 'x) (IdC 'y)) (IdC 'x) (list (StrT) (StrT))))
 
 ;duplicate parameters test
 (check-equal? (has-duplicates? '(x y z)) #f)
@@ -879,18 +840,18 @@
 
 ;AppC
 ;; the parameter x gets a fresh location and shadows the outer x
-(check-equal? (interp (AppC (LamC (list (IdC 'x)) (IdC 'x)) (list (NumC 10)))
+(check-equal? (interp (AppC (LamC (list (IdC 'x)) (IdC 'x) (list (RealT))) (list (NumC 10)))
                       env-x sto-x)
               (NumV 10))
 ;; the body sees the outer x, since the parameter is y
-(check-equal? (interp (AppC (LamC (list (IdC 'y)) (IdC 'x)) (list (NumC 10)))
+(check-equal? (interp (AppC (LamC (list (IdC 'y)) (IdC 'x) (list (RealT))) (list (NumC 10)))
                       env-x sto-x)
               (NumV 4))
 ;; the outer x is unchanged after the call
 (check-equal? (vector-ref sto-x x-loc) (NumV 4))
 ;; wrong arg count
 (check-exn #rx"DRMG"
-           (lambda () (interp (AppC (LamC (list (IdC 'x)) (IdC 'x)) (list (NumC 1) (NumC 2)))
+           (lambda () (interp (AppC (LamC (list (IdC 'x)) (IdC 'x) (list (RealT) (RealT))) (list (NumC 1) (NumC 2)))
                               top-env (make-initial-store 100))))
 ;; calling a non-function
 (check-exn #rx"DRMG"
@@ -914,22 +875,13 @@
 (check-exn #rx"DRMG"
            (lambda () (interp (If (NumC 1) (NumC 2) (NumC 3)) top-env (make-initial-store 100))))
 
-;MutC (:=)
-;; returns null and changes the store cell
-(check-equal? (interp (MutC (IdC 'x) (NumC 9)) env-x sto-x) (NullV))
-(check-equal? (vector-ref sto-x x-loc) (NumV 9))
-;; unbound variable
-(check-exn #rx"DRMG"
-           (lambda () (interp (MutC (IdC 'nope) (NumC 1)) top-env (make-initial-store 100))))
+
 
 ;RocalC
-(check-equal? (interp (RocalC (IdC 'x) (NumC 3) (IdC 'x)) top-env (make-initial-store 100))
+(check-equal? (interp (RocalC (IdC 'x) (NumC 3) (IdC 'x) (RealT)) top-env (make-initial-store 100))
               (NumV 3))
 (check-equal? (top-interp '{rocal [f = {% n -> {if {<= n 0} 0 {+ n {f {- n 1}}}}}] in {f 3}} 200)
               "6")
-
-(check-equal? (parse '{x := 4}) (MutC (IdC 'x) (NumC 4)))
-(check-equal? (parse '{x := "y"}) (MutC (IdC 'x) (StrC "y")))
 
 ;evaluation order (
 (check-equal? (top-interp '{local [x = 1]
@@ -1075,4 +1027,4 @@
 (check-exn #rx"DRMG: parameter/argument count mismatch"
            (lambda () (extend-env '(a b) (list (NumV 1)) top-env (make-initial-store 100))))
 
-)
+;)
